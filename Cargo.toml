@@ -1,0 +1,29 @@
+[package]
+name = "laravel-toon-rust"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+description = "TOON (Token-Oriented Object Notation) for Laravel for Rust: encode and decode TOON v4.1, ~50% fewer tokens than JSON"
+authors = ["Mischa Sigtermans"]
+license = "MIT"
+repository = "https://github.com/mischasigtermans/laravel-toon-rust"
+documentation = "https://docs.rs/laravel-toon-rust"
+readme = "README.md"
+keywords = ["toon", "laravel", "llm", "json", "serialization"]
+categories = ["encoding", "web-programming"]
+include = ["/src/", "/tests/", "/README.md", "/LICENSE", "/CHANGELOG.md"]
+
+[lib]
+name = "laravel_toon"
+
+[dependencies]
+laravel = { package = "laravel-rust", version = "0.1.2", default-features = false }
+jiff = "1"
+ryu = "1"
+serde = "1"
+serde_json = { version = "1", features = ["preserve_order"] }
+thiserror = "2"
+
+[dev-dependencies]
+laravel = { package = "laravel-rust", version = "0.1.2", default-features = false, features = ["database-sqlite"] }
+serde = { version = "1", features = ["derive"] }
