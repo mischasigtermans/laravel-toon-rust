@@ -1,6 +1,9 @@
 //! Runs every fixture of the official TOON spec test suite (toon-format/spec 4.1.1, MIT),
 //! vendored in `tests/fixtures`.
 
+// The outcome table lists every case, with one arm per case.
+#![allow(clippy::match_same_arms, clippy::semicolon_if_nothing_returned)]
+
 use std::fs;
 use std::path::Path;
 
@@ -22,7 +25,7 @@ fn config(options: Option<&Value>) -> ToonConfig {
     }
 
     if let Some(indent) = options["indentSize"].as_u64() {
-        config.indent = indent as usize;
+        config.indent = usize::try_from(indent).unwrap();
     }
 
     if let Some(strict) = options["strict"].as_bool() {

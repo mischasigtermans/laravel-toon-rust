@@ -1,5 +1,8 @@
 //! Input a server may decode from a request body: it errors, it never panics or aborts.
 
+// Building hostile input with `format!` and `collect` reads clearest here.
+#![allow(clippy::format_collect)]
+
 use laravel_toon::{Error, Toon, ToonConfig};
 
 fn lenient() -> Toon {

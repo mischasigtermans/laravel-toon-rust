@@ -27,3 +27,11 @@ thiserror = "2"
 [dev-dependencies]
 laravel = { package = "laravel-rust", version = "0.1.2", default-features = false, features = ["database-sqlite"] }
 serde = { version = "1", features = ["derive"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+missing_debug_implementations = "warn"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }

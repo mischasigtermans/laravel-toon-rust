@@ -126,13 +126,17 @@ impl Toon {
         let savings_percent = if json_chars == 0 {
             0.0
         } else {
-            ((1.0 - toon_chars as f64 / json_chars as f64) * 1000.0).round() / 10.0
+            // Exact for any document under 2^52 bytes.
+            #[allow(clippy::cast_precision_loss)]
+            let ratio = toon_chars as f64 / json_chars as f64;
+            ((1.0 - ratio) * 1000.0).round() / 10.0
         };
 
         Ok(Diff {
             json_chars,
             toon_chars,
-            saved_chars: json_chars as i64 - toon_chars as i64,
+            saved_chars: i64::try_from(json_chars).unwrap_or(i64::MAX)
+                - i64::try_from(toon_chars).unwrap_or(i64::MAX),
             savings_percent,
         })
     }
@@ -151,8 +155,11 @@ impl Toon {
 /// How much shorter a value's TOON encoding is than its JSON encoding, in bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub struct Diff {
+    /// The length of the JSON encoding.
     pub json_chars: usize,
+    /// The length of the TOON encoding.
     pub toon_chars: usize,
+    /// How much shorter the TOON encoding is; negative when it's longer.
     pub saved_chars: i64,
     /// The saving as a percentage of the JSON length, to one decimal.
     pub savings_percent: f64,

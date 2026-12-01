@@ -3,6 +3,7 @@ use std::collections::HashSet;
 use jiff::fmt::strtime::BrokenDownTime;
 use jiff::fmt::temporal::{Pieces, PiecesOffset};
 use serde_json::{Map, Value};
+use std::fmt::Write as _;
 
 use crate::config::{Delimiter, Omit, ToonConfig};
 
@@ -84,14 +85,15 @@ impl<'a> Encoder<'a> {
 
         match value {
             Value::Object(object) if object.is_empty() => vec![format!("{indent}{key}:")],
-            Value::Object(object) => match self.keyed_shape(object) {
-                Some(shape) => self.keyed_lines(&key, object, &shape, depth),
-                None => {
-                    let mut lines = vec![format!("{indent}{key}:")];
-                    lines.extend(self.object_lines(object, depth + 1));
-                    lines
+            Value::Object(object) => {
+                if let Some(shape) = self.keyed_shape(object) {
+                    return self.keyed_lines(&key, object, &shape, depth);
                 }
-            },
+
+                let mut lines = vec![format!("{indent}{key}:")];
+                lines.extend(self.object_lines(object, depth + 1));
+                lines
+            }
             Value::Array(items) if items.is_empty() => vec![format!("{indent}{key}: []")],
             Value::Array(items) => self.array_lines(&key, items, depth, false),
             primitive => vec![format!(
@@ -275,11 +277,11 @@ impl<'a> Encoder<'a> {
             if point <= 0 {
                 return format!(
                     "{sign}0.{}{digits}",
-                    "0".repeat(point.unsigned_abs() as usize)
+                    "0".repeat(usize::try_from(point.unsigned_abs()).expect("an exponent fits"))
                 );
             }
 
-            let point = point as usize;
+            let point = usize::try_from(point).expect("the point is positive here");
 
             if point >= digits.len() {
                 return format!("{sign}{digits}{}", "0".repeat(point - digits.len()));
@@ -396,15 +398,16 @@ impl<'a> Encoder<'a> {
 /// The shared field tree of non-empty objects with the same keys, whose nested values are
 /// primitives or uniform objects themselves, or `None` when the objects aren't uniform.
 fn tabular_shape(objects: &[&Value]) -> Option<Shape> {
-    let first = objects
-        .first()?
-        .as_object()
-        .filter(|object| !object.is_empty())?;
     fn sorted_keys(object: &Map<String, Value>) -> Vec<&String> {
         let mut keys: Vec<&String> = object.keys().collect();
         keys.sort();
         keys
     }
+
+    let first = objects
+        .first()?
+        .as_object()
+        .filter(|object| !object.is_empty())?;
 
     let keys = sorted_keys(first);
 
@@ -454,12 +457,13 @@ fn shortest_digits(value: f64) -> (String, i64) {
     let (int, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
     let all = format!("{int}{fraction}");
     let digits = all.trim_start_matches('0');
-    let leading = (all.len() - digits.len()) as i64;
+    // Ryū writes at most 17 digits and an exponent within ±324, so every length fits an i64.
+    let leading = i64::try_from(all.len() - digits.len()).expect("a short length");
     let exponent: i64 = exponent.parse().expect("Ryū writes an integer exponent");
 
     (
         digits.trim_end_matches('0').to_string(),
-        int.len() as i64 + exponent - leading,
+        i64::try_from(int.len()).expect("a short length") + exponent - leading,
     )
 }
 
@@ -470,7 +474,7 @@ fn round(value: f64, precision: i32) -> f64 {
     let (digits, point) = shortest_digits(value.abs());
     let keep = point + i64::from(precision);
 
-    if keep >= digits.len() as i64 {
+    if keep >= i64::try_from(digits.len()).expect("a short length") {
         return value;
     }
 
@@ -478,7 +482,7 @@ fn round(value: f64, precision: i32) -> f64 {
         return 0.0;
     }
 
-    let keep = keep as usize;
+    let keep = usize::try_from(keep).expect("keep is positive here");
     let mut kept: u128 = if keep == 0 {
         0
     } else {
@@ -489,9 +493,8 @@ fn round(value: f64, precision: i32) -> f64 {
         kept += 1;
     }
 
-    let rounded: f64 = format!("{kept}e{}", point - keep as i64)
-        .parse()
-        .expect("a decimal number");
+    let shift = point - i64::try_from(keep).expect("a short length");
+    let rounded: f64 = format!("{kept}e{shift}").parse().expect("a decimal number");
 
     rounded.copysign(value)
 }
@@ -542,7 +545,9 @@ pub(crate) fn quote(string: &str) -> String {
             '\n' => quoted.push_str("\\n"),
             '\r' => quoted.push_str("\\r"),
             '\t' => quoted.push_str("\\t"),
-            char if char < ' ' => quoted.push_str(&format!("\\u{:04x}", char as u32)),
+            char if char < ' ' => {
+                let _ = write!(quoted, "\\u{:04x}", u32::from(char));
+            }
             char => quoted.push(char),
         }
     }

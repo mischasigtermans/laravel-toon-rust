@@ -1,5 +1,8 @@
 //! The token-saving options, with the output the PHP package gives for the same input.
 
+// Test helpers take values so each case reads as one `json!` literal.
+#![allow(clippy::needless_pass_by_value)]
+
 use std::collections::HashMap;
 
 use laravel_toon::{Omit, Toon, ToonConfig};

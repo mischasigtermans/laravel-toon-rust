@@ -2,6 +2,11 @@
 
 All notable changes to this project are documented in this file.
 
+## Unreleased
+
+**Changed**
+- Every `Error` variant and `Diff` field is documented on docs.rs.
+
 ## [0.1.0] - 2026-12-01
 
 TOON v4.1 for Laravel for Rust, ported from [laravel-toon](https://github.com/mischasigtermans/laravel-toon) 2.0 for PHP.
