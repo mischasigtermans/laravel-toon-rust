@@ -2,10 +2,12 @@
 
 All notable changes to this project are documented in this file.
 
-## Unreleased
+## [0.1.1] - 2026-12-01
 
 **Changed**
 - Every `Error` variant and `Diff` field is documented on docs.rs.
+- The encoder's integer conversions are checked instead of cast.
+- CI runs on Linux, macOS and Windows, on Rust 1.99, and runs a security audit.
 
 ## [0.1.0] - 2026-12-01
 
