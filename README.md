@@ -241,13 +241,26 @@ assert_eq!(laravel_toon::only(&users, &["id", "name"])?, "[2]{id,name}:\n  1,Ali
 | `Toon::diff($data)`, `Toon::only($data, $keys)` | `laravel_toon::diff(&data)?`, `laravel_toon::only(&data, &keys)?` |
 | `config/toon.php` | `ToonConfig` in `with_config` |
 
+## Spec compliance
+
+Targets `toon-spec: 4.1`.
+
+CI runs all 538 fixtures of the official [TOON spec test suite](https://github.com/toon-format/spec/tree/main/tests) from the `v4.1.1` release tag: 179 encode and 359 decode. They're vendored in `tests/fixtures` (MIT), and CI checks them against the tag on every run.
+
+Host-type mapping:
+
+- Anything that implements `Serialize` encodes through its `serde_json` form, so dates encode as whatever string their `Serialize` writes.
+- Objects decode to `serde_json::Map` with key order preserved, integers to `i64`, `u64` above `i64::MAX`, and `f64` beyond that.
+- A number beyond `f64`'s range, such as `1e400`, decodes to `null`.
+- In non-strict mode, each leading tab counts as one indentation level.
+
 ## Testing
 
 ```sh
 cargo test
 ```
 
-The suite runs every fixture of the official [TOON spec test suite](https://github.com/toon-format/spec/tree/main/tests), vendored in `tests/fixtures` (spec 4.1.1, MIT), and every example in this README.
+The suite runs the spec fixtures, the package's own tests and every example in this README.
 
 ## Credits
 
