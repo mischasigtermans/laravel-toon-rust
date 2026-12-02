@@ -495,8 +495,12 @@ impl<'s> Decoder<'s> {
                 skip_spaces(pos);
                 name
             } else {
-                // Any other token is a literal name (spec §7.4), such as `2key` or `x:y`.
-                while *pos < bytes.len() && ![b'{', b'}', b'"', delimiter].contains(&bytes[*pos]) {
+                // Any other token is a literal name (spec §7.4), such as `2key`, `x:y` or `a"b"`.
+                // A quoted span inside it stays part of the name, quotes and all.
+                while *pos < bytes.len() && ![b'{', b'}', delimiter].contains(&bytes[*pos]) {
+                    if bytes[*pos] == b'"' {
+                        *pos = closing_quote(content, *pos).ok_or(Error::UnterminatedString)?;
+                    }
                     *pos += 1;
                 }
 
@@ -835,7 +839,7 @@ fn integer(token: &str) -> Option<Value> {
         let zeros = usize::try_from(shift).ok()?;
 
         // u64::MAX has 20 digits.
-        if digits.len() + zeros > 20 {
+        if digits.len().saturating_add(zeros) > 20 {
             return None;
         }
 

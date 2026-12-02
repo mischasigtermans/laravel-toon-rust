@@ -131,3 +131,10 @@ fn an_indent_of_zero_errors() {
     ));
     assert!(matches!(toon.decode("a: 1"), Err(Error::InvalidConfig(_))));
 }
+
+#[test]
+fn a_quoted_span_inside_an_unquoted_field_name_stays_in_the_name() {
+    let value = laravel_toon::decode("x[1]{a\"b\"}:\n  1").unwrap();
+
+    assert_eq!(value, serde_json::json!({ "x": [{ "a\"b\"": 1 }] }));
+}

@@ -36,7 +36,8 @@ fn config(options: Option<&Value>) -> ToonConfig {
 }
 
 /// JSON equality where numbers compare by value, so `1500` equals `1.5e3`. Integers compare
-/// exactly, so `9007199254740993` doesn't equal `9007199254740992`.
+/// exactly, so `9007199254740993` doesn't equal `9007199254740992`. Floats compare as `f64`, so
+/// a float past 2^53 or past `f64`'s range only matches as closely as `f64` can tell.
 fn same(left: &Value, right: &Value) -> bool {
     match (left, right) {
         (Value::Number(l), Value::Number(r)) => same_number(l, r),

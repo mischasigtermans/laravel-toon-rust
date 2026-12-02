@@ -5,16 +5,16 @@ All notable changes to this project are documented in this file.
 ## Unreleased
 
 **Changed**
-- A number beyond `f64`'s range, such as `1e400`, decodes to its token as a string instead of `null`.
-- Content after a root array or `[]` errors in non-strict mode too, as it already did in strict mode.
+- A number that overflows `f64`, such as `1e400`, decodes to its token as a string instead of `null`.
+- Content after a root array, `[]` or a root object's last field errors in non-strict mode too, as it already did in strict mode.
 - An `indent` of 0 errors with `Error::InvalidConfig` when encoding or decoding, instead of flattening nested objects.
 - Nested field groups count toward `MAX_DEPTH` together with the indentation of their header line.
-- A whole number written with a fraction or exponent, such as `1.5e3`, decodes to an integer, `1500`, instead of a float, `1500.0`.
+- A whole number written with a fraction or exponent, such as `1.5e3`, decodes to an integer, `1500`, instead of a float, `1500.0`, when the value fits `i64` or `u64`.
 - The spec test suite is the `v4.1.3` release: 590 fixtures.
 
 **Fixed**
 - A string that starts with U+FEFF is quoted, so a root string like `\u{FEFF}true` no longer decodes as `true`.
-- A whole number written with a fraction or exponent, such as `9007199254740993.0` or `90071992547409930e-1`, decodes exactly instead of through `f64`.
+- A whole number written with a fraction or exponent, such as `9007199254740993.0` or `90071992547409930e-1`, decodes exactly instead of through `f64`, when it fits `i64` or `u64`.
 - Header field lists accept spaces around each name, literal names such as `2key` and `x:y`, and a quoted name after a space, which kept its quotes.
 - With `number_precision` low enough to round a float past `f64::MAX`, the float encodes as `null`, like other non-finite numbers, instead of an unspecified number.
 - Strict decoding finds a repeated field name in linear time.
