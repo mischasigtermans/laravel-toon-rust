@@ -2,11 +2,9 @@ use std::collections::HashSet;
 
 use serde_json::{Map, Number, Value};
 
-use crate::MAX_DEPTH;
 use crate::config::ToonConfig;
-use crate::error::Error;
-
-type Result<T> = std::result::Result<T, Error>;
+use crate::encoder::looks_numeric;
+use crate::{Error, MAX_DEPTH, Result};
 
 /// A header field, with its nested group if it has one.
 struct Field(String, Option<Vec<Field>>);
@@ -23,7 +21,8 @@ struct Header {
     length: usize,
     keyed: bool,
     delimiter: u8,
-    fields: Option<Vec<Field>>,
+    /// Empty unless the header is tabular.
+    fields: Vec<Field>,
     inline: String,
     leaves: usize,
 }
@@ -122,10 +121,9 @@ impl<'s> Decoder<'s> {
 
     fn root(&mut self) -> Result<Value> {
         let first = self.lines[self.pos].expect("blank lines are skipped");
+        let content = first.content;
 
         if first.depth == 0 {
-            let content = first.content;
-
             if let Some(header) = self.parse_header(content, 0)?
                 && header.key.is_none()
             {
@@ -143,8 +141,6 @@ impl<'s> Decoder<'s> {
                 return Ok(Value::Array(Vec::new()));
             }
         }
-
-        let content = first.content;
 
         if self.lines.iter().flatten().count() == 1 && find_unquoted(content, b':', 0).is_none() {
             self.pos += 1;
@@ -181,11 +177,8 @@ impl<'s> Decoder<'s> {
     /// Parses one key-value or header line whose nested content opens at `content_depth`.
     fn field(&mut self, content: &'s str, content_depth: usize) -> Result<(String, Value)> {
         if let Some(header) = self.parse_header(content, content_depth - 1)? {
-            match header.key {
-                Some(ref key) => {
-                    let key = key.clone();
-                    return Ok((key, self.header_body(&header, content_depth)?));
-                }
+            match &header.key {
+                Some(key) => return Ok((key.clone(), self.header_body(&header, content_depth)?)),
                 None if self.strict => return Err(Error::MisplacedHeader),
                 None => {}
             }
@@ -234,7 +227,7 @@ impl<'s> Decoder<'s> {
             return self.keyed_body(header, depth);
         }
 
-        if header.fields.is_some() {
+        if !header.fields.is_empty() {
             return self.tabular_rows(header, depth);
         }
 
@@ -338,7 +331,7 @@ impl<'s> Decoder<'s> {
         if let Some(header) = &header
             && header.key.is_none()
         {
-            if header.fields.is_none() && !header.keyed {
+            if header.fields.is_empty() {
                 return self.header_body(header, depth + 1);
             }
 
@@ -360,7 +353,6 @@ impl<'s> Decoder<'s> {
         Ok(Value::Object(object))
     }
 
-    /// Walks the field tree depth-first, consuming one cell per leaf field.
     fn materialize(&self, header: &Header, cells: &[&str]) -> Result<Value> {
         if self.strict && cells.len() != header.leaves {
             return Err(Error::RowWidthMismatch {
@@ -369,16 +361,10 @@ impl<'s> Decoder<'s> {
             });
         }
 
-        let fields = header
-            .fields
-            .as_deref()
-            .expect("tabular headers have fields");
-
-        materialize_group(fields, cells, &mut 0)
+        materialize_group(&header.fields, cells, &mut 0)
     }
 
-    /// Parses an array or keyed header on a line `level` levels deep. Returns `None` when the line
-    /// isn't a header, and errors in strict mode when it's a malformed one.
+    /// Parses a header on a line `level` levels deep, or returns `None` when the line isn't one.
     fn parse_header(&self, content: &str, level: usize) -> Result<Option<Header>> {
         let bytes = content.as_bytes();
         let (key, bracket) = if bytes[0] == b'"' {
@@ -441,7 +427,8 @@ impl<'s> Decoder<'s> {
             return self.malformed_header();
         }
 
-        let leaves = fields.as_deref().map_or(0, leaf_count);
+        let fields = fields.unwrap_or_default();
+        let leaves = leaf_count(&fields);
 
         Ok(Some(Header {
             key,
@@ -462,8 +449,8 @@ impl<'s> Decoder<'s> {
         }
     }
 
-    /// Parses `{a,b{c,d}}` starting at `pos`, leaving `pos` just past the closing brace. `level`
-    /// counts the nesting above this group, so lines and groups share one depth budget.
+    /// Parses `{a,b{c,d}}` at `pos`, leaving `pos` past the closing brace. `level` counts the
+    /// nesting above it, so lines and groups share one depth budget.
     fn parse_field_group(
         &self,
         content: &str,
@@ -495,8 +482,7 @@ impl<'s> Decoder<'s> {
                 skip_spaces(pos);
                 name
             } else {
-                // Any other token is a literal name (spec §7.4), such as `2key`, `x:y` or `a"b"`.
-                // A quoted span inside it stays part of the name, quotes and all.
+                // Any other token is a literal name, such as `2key`, `x:y` or `a"b"` (spec §7.4).
                 while *pos < bytes.len() && ![b'{', b'}', delimiter].contains(&bytes[*pos]) {
                     if bytes[*pos] == b'"' {
                         *pos = closing_quote(content, *pos).ok_or(Error::UnterminatedString)?;
@@ -561,8 +547,7 @@ impl<'s> Decoder<'s> {
         Ok(())
     }
 
-    /// The content of the next line at exactly `depth`, handling deeper orphan lines on the way;
-    /// `None` once the scope ends.
+    /// The next line at exactly `depth`, or `None` once the scope ends.
     fn next_line_at(&mut self, depth: usize) -> Result<Option<&'s str>> {
         while let Some(line) = self.peek() {
             if line.depth < depth {
@@ -638,8 +623,7 @@ fn leaf_count(fields: &[Field]) -> usize {
         .sum()
 }
 
-/// Parses the inside of `[N]`, `[N:]`, `[N|]` or `[N:\t]` into the length, whether the header is
-/// keyed, and the delimiter.
+/// Parses the inside of `[N]`, `[N:]`, `[N|]` or `[N:\t]`.
 fn parse_bracket(inside: &str) -> Option<(usize, bool, u8)> {
     let digits_end = inside
         .bytes()
@@ -768,29 +752,16 @@ fn parse_quoted(token: &str) -> Result<String> {
 
 /// Whether the token matches the JSON number grammar: `^-?(0|[1-9]\d*)(\.\d+)?([eE][+-]?\d+)?$`.
 fn is_number(token: &str) -> bool {
-    let digits = |s: &str| !s.is_empty() && s.bytes().all(|byte| byte.is_ascii_digit());
-    let token = token.strip_prefix('-').unwrap_or(token);
-    let (number, exponent) = match token.split_once(['e', 'E']) {
-        Some((number, exponent)) => (
-            number,
-            Some(exponent.strip_prefix(['+', '-']).unwrap_or(exponent)),
-        ),
-        None => (token, None),
-    };
-    let (int, fraction) = match number.split_once('.') {
-        Some((int, fraction)) => (int, Some(fraction)),
-        None => (number, None),
-    };
+    let unsigned = token.strip_prefix('-').unwrap_or(token);
 
-    digits(int)
-        && (int == "0" || !int.starts_with('0'))
-        && fraction.is_none_or(digits)
-        && exponent.is_none_or(digits)
+    looks_numeric(unsigned)
+        && !unsigned.starts_with(['+', '-'])
+        && !(unsigned.starts_with('0')
+            && unsigned.as_bytes().get(1).is_some_and(u8::is_ascii_digit))
 }
 
-/// Converts a token that passed [`is_number`]. A whole number that fits becomes an `i64` or
-/// `u64`, worked out on the digits so `9007199254740993.0` stays exact. Anything else becomes an
-/// `f64`, and a number beyond `f64`'s range keeps its token as a string.
+/// A whole number that fits becomes an `i64` or `u64`, exactly. Anything else becomes an `f64`,
+/// or stays a string beyond `f64`'s range.
 fn to_number(token: &str) -> Value {
     if let Some(int) = integer(token) {
         return int;
@@ -805,7 +776,6 @@ fn to_number(token: &str) -> Value {
     }
 }
 
-/// The integer a number token stands for, when it's a whole number within `i64` or `u64`.
 fn integer(token: &str) -> Option<Value> {
     let (negative, token) = match token.strip_prefix('-') {
         Some(token) => (true, token),

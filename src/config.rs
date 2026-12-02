@@ -2,8 +2,6 @@ use std::collections::HashMap;
 
 /// How the encoder writes TOON and how strictly the decoder reads it.
 ///
-/// The service provider sets the defaults. Replace them in `with_config`:
-///
 /// ```
 /// use laravel_toon::{Omit, ToonConfig};
 ///
@@ -15,33 +13,31 @@ use std::collections::HashMap;
 /// ```
 #[derive(Clone, Debug)]
 pub struct ToonConfig {
-    /// Arrays of uniform objects with fewer items than this use list form instead of a table.
-    /// The TOON spec requires tabular form for every uniform array, so values above 1 produce
-    /// non-conforming output.
+    /// Arrays of uniform objects with fewer items use list form. Above 1 the output no longer
+    /// conforms to the spec.
     pub min_rows_for_table: usize,
 
-    /// Spaces per indentation level. The spec default is 2. Encoding and decoding error with
-    /// [`Error::InvalidConfig`](crate::Error::InvalidConfig) when it's 0.
+    /// Spaces per indentation level. Must be at least 1.
     pub indent: usize,
 
     /// The delimiter between values in inline arrays and table rows.
     pub delimiter: Delimiter,
 
-    /// When decoding, error on length and width mismatches, malformed headers, duplicate keys,
-    /// indentation errors, and blank lines inside array blocks.
+    /// Decoding errors on length and width mismatches, malformed headers, duplicate keys,
+    /// indentation errors and blank lines inside arrays.
     pub strict: bool,
 
-    /// Values to leave out of objects. Table cells keep them, so columns stay aligned.
+    /// Values to leave out of objects. Table cells keep them.
     pub omit: Vec<Omit>,
 
     /// Keys to leave out of every object, whatever their value.
     pub omit_keys: Vec<String>,
 
-    /// Shorter names for keys, applied to object keys and table headers.
+    /// Shorter names for keys. An alias the object already has as a key is skipped.
     pub key_aliases: HashMap<String, String>,
 
-    /// A [strftime](jiff::fmt::strtime) format for strings that hold an ISO 8601 date, such as
-    /// `"%Y-%m-%d"`. `None` leaves them as they are.
+    /// A [strftime](jiff::fmt::strtime) format, such as `"%Y-%m-%d"`, for strings that start
+    /// with an ISO 8601 date.
     pub date_format: Option<String>,
 
     /// The most characters a string keeps; a longer one is cut and ends in `...`.
@@ -69,7 +65,6 @@ impl Default for ToonConfig {
 }
 
 impl ToonConfig {
-    /// Errors on options the encoder and decoder can't work with.
     pub(crate) fn validate(&self) -> Result<(), crate::Error> {
         if self.indent == 0 {
             return Err(crate::Error::InvalidConfig("indent must be at least 1"));
@@ -85,20 +80,10 @@ pub enum Delimiter {
     /// `,`, the default.
     #[default]
     Comma,
-    /// A tab, which saves quoting when values hold commas.
+    /// A tab.
     Tab,
-    /// `|`, which saves quoting when values hold commas.
+    /// `|`.
     Pipe,
-}
-
-impl Delimiter {
-    pub(crate) fn as_char(self) -> char {
-        match self {
-            Self::Comma => ',',
-            Self::Tab => '\t',
-            Self::Pipe => '|',
-        }
-    }
 }
 
 /// A kind of value to leave out of objects.

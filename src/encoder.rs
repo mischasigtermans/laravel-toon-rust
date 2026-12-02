@@ -1,9 +1,8 @@
-use std::collections::HashSet;
+use std::fmt::Write as _;
 
 use jiff::fmt::strtime::BrokenDownTime;
 use jiff::fmt::temporal::{Pieces, PiecesOffset};
 use serde_json::{Map, Value};
-use std::fmt::Write as _;
 
 use crate::config::{Delimiter, Omit, ToonConfig};
 
@@ -12,30 +11,18 @@ struct Shape(Vec<(String, Option<Shape>)>);
 
 pub(crate) struct Encoder<'a> {
     config: &'a ToonConfig,
-    delimiter: char,
-    omit_keys: HashSet<&'a str>,
-    omit_null: bool,
-    omit_empty: bool,
-    omit_false: bool,
+    delimiter: &'static str,
 }
 
 impl<'a> Encoder<'a> {
     pub(crate) fn new(config: &'a ToonConfig) -> Self {
-        let omits = |kind| {
-            config
-                .omit
-                .iter()
-                .any(|omit| *omit == kind || *omit == Omit::All)
+        let delimiter = match config.delimiter {
+            Delimiter::Comma => ",",
+            Delimiter::Tab => "\t",
+            Delimiter::Pipe => "|",
         };
 
-        Self {
-            config,
-            delimiter: config.delimiter.as_char(),
-            omit_keys: config.omit_keys.iter().map(String::as_str).collect(),
-            omit_null: omits(Omit::Null),
-            omit_empty: omits(Omit::Empty),
-            omit_false: omits(Omit::False),
-        }
+        Self { config, delimiter }
     }
 
     pub(crate) fn encode(&self, value: &Value) -> String {
@@ -54,8 +41,7 @@ impl<'a> Encoder<'a> {
         lines.join("\n")
     }
 
-    /// Drops the omitted keys and renames the aliased ones at every depth. An alias the object
-    /// already has, or has taken, is skipped, so the output never holds the same key twice.
+    /// Drops omitted keys and renames aliased ones, unless the alias is already a key.
     fn normalize(&self, value: &Value) -> Value {
         match value {
             Value::Array(items) => {
@@ -66,7 +52,7 @@ impl<'a> Encoder<'a> {
 
                 for (key, value) in object
                     .iter()
-                    .filter(|(key, _)| !self.omit_keys.contains(key.as_str()))
+                    .filter(|(key, _)| !self.config.omit_keys.contains(key))
                 {
                     let key = match self.config.key_aliases.get(key) {
                         Some(alias)
@@ -117,7 +103,6 @@ impl<'a> Encoder<'a> {
         }
     }
 
-    /// Lines for a non-empty array whose header is `key[N]`, or keyless when the key is empty.
     fn array_lines(
         &self,
         key: &str,
@@ -130,7 +115,7 @@ impl<'a> Encoder<'a> {
             self.indent(depth),
             if in_list_item { "- " } else { "" },
             items.len(),
-            self.delimiter_symbol(),
+            self.symbol(),
         );
 
         if items.iter().all(is_primitive) {
@@ -169,11 +154,11 @@ impl<'a> Encoder<'a> {
 
         match item {
             Value::Array(items) if items.is_empty() => {
-                vec![format!("{indent}- [0{}]:", self.delimiter_symbol())]
+                vec![format!("{indent}- [0{}]:", self.symbol())]
             }
             Value::Array(items) => self.array_lines("", items, depth, true),
             Value::Object(object) => {
-                // Fields render one level deeper; the first field then moves onto the hyphen line.
+                // The first field moves up onto the hyphen line.
                 let mut lines = self.object_lines(object, depth + 1);
 
                 match lines.first_mut() {
@@ -199,7 +184,7 @@ impl<'a> Encoder<'a> {
             "{}{key}[{}:{}]{{{}}}:",
             self.indent(depth),
             object.len(),
-            self.delimiter_symbol(),
+            self.symbol(),
             self.encode_fields(shape),
         )];
 
@@ -233,14 +218,14 @@ impl<'a> Encoder<'a> {
                 None => encode_key(name),
             })
             .collect::<Vec<_>>()
-            .join(&self.delimiter.to_string())
+            .join(self.delimiter)
     }
 
     fn join_cells<'v>(&self, values: impl Iterator<Item = &'v Value>) -> String {
         values
             .map(|value| self.encode_primitive(value))
             .collect::<Vec<_>>()
-            .join(&self.delimiter.to_string())
+            .join(self.delimiter)
     }
 
     fn encode_primitive(&self, value: &Value) -> String {
@@ -257,24 +242,20 @@ impl<'a> Encoder<'a> {
                 }
             }
             Value::String(string) => self.encode_string(string),
-            Value::Array(_) | Value::Object(_) => {
-                unreachable!("only primitives are encoded as cells")
-            }
+            _ => unreachable!("only primitives are encoded as cells"),
         }
     }
 
     fn encode_float(&self, mut value: f64) -> String {
-        if !value.is_finite() {
-            return "null".into();
+        if value.is_finite()
+            && let Some(precision) = self.config.number_precision
+        {
+            value = round(value, precision);
         }
 
-        if let Some(precision) = self.config.number_precision {
-            value = round(value, precision);
-
-            // Rounding up past f64::MAX gives infinity.
-            if !value.is_finite() {
-                return "null".into();
-            }
+        // Rounding up past f64::MAX gives infinity.
+        if !value.is_finite() {
+            return "null".into();
         }
 
         if value == 0.0 {
@@ -287,7 +268,6 @@ impl<'a> Encoder<'a> {
             return format!("{value:.0}");
         }
 
-        // The shortest round-trip digits, laid out without an exponent in the canonical range.
         let (digits, point) = shortest_digits(abs);
         let digits = digits.as_str();
         let sign = if value < 0.0 { "-" } else { "" };
@@ -296,11 +276,11 @@ impl<'a> Encoder<'a> {
             if point <= 0 {
                 return format!(
                     "{sign}0.{}{digits}",
-                    "0".repeat(usize::try_from(point.unsigned_abs()).expect("an exponent fits"))
+                    "0".repeat(usize::try_from(-point).expect("a short exponent"))
                 );
             }
 
-            let point = usize::try_from(point).expect("the point is positive here");
+            let point = usize::try_from(point).expect("a short exponent");
 
             if point >= digits.len() {
                 return format!("{sign}{digits}{}", "0".repeat(point - digits.len()));
@@ -341,7 +321,6 @@ impl<'a> Encoder<'a> {
         }
     }
 
-    /// Reformats a string that starts with an ISO 8601 date, when a date format is set.
     fn format_date(&self, string: &str) -> Option<String> {
         let format = self.config.date_format.as_deref()?;
 
@@ -375,27 +354,32 @@ impl<'a> Encoder<'a> {
             return true;
         }
 
-        string.chars().any(|char| {
-            matches!(char, ':' | '"' | '\\' | '[' | ']' | '{' | '}')
-                || char < ' '
-                || char == self.delimiter
-        })
+        string.contains(self.delimiter)
+            || string
+                .chars()
+                .any(|char| matches!(char, ':' | '"' | '\\' | '[' | ']' | '{' | '}') || char < ' ')
     }
 
     fn should_omit(&self, value: &Value) -> bool {
-        match value {
-            Value::Null => self.omit_null,
-            Value::String(string) if string.is_empty() => self.omit_empty,
-            Value::Bool(false) => self.omit_false,
-            _ => false,
-        }
+        let kind = match value {
+            Value::Null => Omit::Null,
+            Value::String(string) if string.is_empty() => Omit::Empty,
+            Value::Bool(false) => Omit::False,
+            _ => return false,
+        };
+
+        self.config
+            .omit
+            .iter()
+            .any(|omit| *omit == kind || *omit == Omit::All)
     }
 
-    fn delimiter_symbol(&self) -> &'static str {
-        match self.config.delimiter {
-            Delimiter::Comma => "",
-            Delimiter::Tab => "\t",
-            Delimiter::Pipe => "|",
+    /// The delimiter as an array header shows it; a comma isn't shown.
+    fn symbol(&self) -> &'static str {
+        if self.delimiter == "," {
+            ""
+        } else {
+            self.delimiter
         }
     }
 
@@ -404,8 +388,7 @@ impl<'a> Encoder<'a> {
     }
 }
 
-/// The shared field tree of non-empty objects with the same keys, whose nested values are
-/// primitives or uniform objects themselves, or `None` when the objects aren't uniform.
+/// The shared field tree of non-empty objects with the same keys, or `None` when they differ.
 fn tabular_shape(objects: &[&Value]) -> Option<Shape> {
     fn sorted_keys(object: &Map<String, Value>) -> Vec<&String> {
         let mut keys: Vec<&String> = object.keys().collect();
@@ -455,10 +438,8 @@ fn leaf_values<'v>(object: &'v Value, shape: &Shape) -> Vec<&'v Value> {
         .collect()
 }
 
-/// The shortest digits that round-trip a positive finite `value`, without leading or trailing
-/// zeros, and where the decimal point goes: `0.0125` is `("125", -1)` and `1500.0` is `("15", 4)`.
-///
-/// The digits come from Ryū, which picks the closest of two equally short forms, as PHP does.
+/// The shortest round-trip digits of a positive `value` and where the point goes: `0.0125` is
+/// `("125", -1)`. Ryū picks the closest of two equally short forms, as PHP does.
 fn shortest_digits(value: f64) -> (String, i64) {
     let mut buffer = ryu::Buffer::new();
     let repr = buffer.format_finite(value);
@@ -466,7 +447,6 @@ fn shortest_digits(value: f64) -> (String, i64) {
     let (int, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
     let all = format!("{int}{fraction}");
     let digits = all.trim_start_matches('0');
-    // Ryū writes at most 17 digits and an exponent within ±324, so every length fits an i64.
     let leading = i64::try_from(all.len() - digits.len()).expect("a short length");
     let exponent: i64 = exponent.parse().expect("Ryū writes an integer exponent");
 
@@ -476,34 +456,23 @@ fn shortest_digits(value: f64) -> (String, i64) {
     )
 }
 
-/// Rounds the shortest decimal form of `value` half away from zero, so `1.005` rounds to `1.01`
-/// and `1e20` stays exact. This matches PHP's `round()` up to 15 significant digits; past them,
-/// PHP's rounding adds error and this returns the value unchanged.
+/// Rounds the decimal form of `value` half away from zero, as PHP's `round()` does, so `1.005`
+/// rounds to `1.01`.
 fn round(value: f64, precision: i32) -> f64 {
     let (digits, point) = shortest_digits(value.abs());
-    let keep = point + i64::from(precision);
+    let Ok(keep) = usize::try_from(point + i64::from(precision)) else {
+        return 0.0;
+    };
 
-    if keep >= i64::try_from(digits.len()).expect("a short length") {
+    if keep >= digits.len() {
         return value;
     }
 
-    if keep < 0 {
-        return 0.0;
-    }
-
-    let keep = usize::try_from(keep).expect("keep is positive here");
-    let mut kept: u128 = if keep == 0 {
-        0
-    } else {
-        digits[..keep].parse().expect("digits")
-    };
-
-    if digits.as_bytes()[keep] >= b'5' {
-        kept += 1;
-    }
-
-    let shift = point - i64::try_from(keep).expect("a short length");
-    let rounded: f64 = format!("{kept}e{shift}").parse().expect("a decimal number");
+    let kept =
+        digits[..keep].parse::<u64>().unwrap_or(0) + u64::from(digits.as_bytes()[keep] >= b'5');
+    let rounded: f64 = format!("{kept}e{}", -i64::from(precision))
+        .parse()
+        .expect("a decimal number");
 
     rounded.copysign(value)
 }
@@ -513,7 +482,7 @@ fn is_primitive(value: &Value) -> bool {
 }
 
 /// Whether the string matches `^[+-]?\d+(\.\d+)?(e[+-]?\d+)?$`, case-insensitively.
-fn looks_numeric(string: &str) -> bool {
+pub(crate) fn looks_numeric(string: &str) -> bool {
     let digits = |s: &str| !s.is_empty() && s.bytes().all(|byte| byte.is_ascii_digit());
     let string = string.strip_prefix(['+', '-']).unwrap_or(string);
     let (number, exponent) = match string.split_once(['e', 'E']) {
@@ -531,7 +500,6 @@ fn looks_numeric(string: &str) -> bool {
     digits(int) && fraction.is_none_or(digits) && exponent.is_none_or(digits)
 }
 
-/// Whether the string starts with `YYYY-MM-DD`.
 fn looks_like_iso_date(string: &str) -> bool {
     let bytes = string.as_bytes();
 
@@ -553,7 +521,7 @@ fn encode_key(key: &str) -> String {
     if bare { key.to_string() } else { quote(key) }
 }
 
-pub(crate) fn quote(string: &str) -> String {
+fn quote(string: &str) -> String {
     let mut quoted = String::with_capacity(string.len() + 2);
     quoted.push('"');
 

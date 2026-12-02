@@ -21,13 +21,8 @@
 //! # Ok::<(), laravel_toon::Error>(())
 //! ```
 //!
-//! Inside the application, [`encode`], [`decode`] and [`ToToon::to_toon`] use the
-//! application's [`ToonConfig`], set by [`ToonServiceProvider`]. Outside it, they use the
-//! defaults. [`Toon`] encodes with a config of your own, and [`ToonResponse`] returns TOON from a
-//! handler.
-//!
-//! The encoder and decoder implement the [TOON v4.1 specification](https://github.com/toon-format/spec/blob/main/SPEC.md)
-//! and pass its official test suite.
+//! The helpers use the application's [`ToonConfig`], or the defaults outside the application.
+//! [`Toon`] uses a config of your own.
 
 mod config;
 mod decoder;
@@ -43,17 +38,16 @@ use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 
 pub use crate::config::{Delimiter, Omit, ToonConfig};
+pub use crate::error::Error;
 
 #[cfg(doctest)]
 #[doc = include_str!("../README.md")]
 struct ReadmeDoctests;
-pub use crate::error::Error;
 
 /// A `Result` whose error is a TOON [`Error`].
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
-/// The deepest nesting the decoder accepts, counting indentation levels and nested field groups.
-/// Deeper documents error with [`Error::TooDeep`], so a hostile document can't exhaust the stack.
+/// The deepest nesting the decoder accepts, counting indentation and nested field groups.
 pub const MAX_DEPTH: usize = 256;
 
 /// The provisional media type of TOON documents.
@@ -75,13 +69,13 @@ pub struct Toon {
 }
 
 impl Toon {
-    /// A TOON encoder and decoder with the given config.
+    /// Create a TOON encoder and decoder with the given config.
     #[must_use]
     pub fn new(config: ToonConfig) -> Self {
         Self { config }
     }
 
-    /// The config this encoder and decoder use.
+    /// The config in use.
     #[must_use]
     pub fn config(&self) -> &ToonConfig {
         &self.config
@@ -91,8 +85,7 @@ impl Toon {
     ///
     /// # Errors
     ///
-    /// Errors when the value can't be serialized to JSON, such as a map with non-string keys, or
-    /// when the config is invalid.
+    /// Errors when the value can't be serialized to JSON or the config is invalid.
     pub fn encode<T: Serialize + ?Sized>(&self, value: &T) -> Result<String> {
         self.config.validate()?;
 
@@ -103,9 +96,7 @@ impl Toon {
     ///
     /// # Errors
     ///
-    /// Errors when the document is malformed. In strict mode, it also errors on length and
-    /// width mismatches, duplicate keys and indentation errors. It also errors when the config is
-    /// invalid.
+    /// Errors when the document is malformed or the config is invalid.
     pub fn decode(&self, toon: &str) -> Result<Value> {
         self.config.validate()?;
         decoder::Decoder::decode(&self.config, toon)
@@ -128,26 +119,19 @@ impl Toon {
     pub fn diff<T: Serialize + ?Sized>(&self, value: &T) -> Result<Diff> {
         let json_chars = serde_json::to_string(value)?.len();
         let toon_chars = self.encode(value)?.len();
-        let savings_percent = if json_chars == 0 {
-            0.0
-        } else {
-            // Exact for any document under 2^52 bytes.
-            #[allow(clippy::cast_precision_loss)]
-            let ratio = toon_chars as f64 / json_chars as f64;
-            ((1.0 - ratio) * 1000.0).round() / 10.0
-        };
+        #[allow(clippy::cast_precision_loss)]
+        let ratio = toon_chars as f64 / json_chars as f64;
 
         Ok(Diff {
             json_chars,
             toon_chars,
             saved_chars: i64::try_from(json_chars).unwrap_or(i64::MAX)
                 - i64::try_from(toon_chars).unwrap_or(i64::MAX),
-            savings_percent,
+            savings_percent: ((1.0 - ratio) * 1000.0).round() / 10.0,
         })
     }
 
-    /// Encodes only the given keys of an object, or of each object in a list, in the order the
-    /// keys are given.
+    /// Encodes only the given keys of an object, or of each object in a list, in that order.
     ///
     /// # Errors
     ///
@@ -187,17 +171,10 @@ fn filter_keys(value: Value, keys: &[&str]) -> Value {
     }
 }
 
-/// A [`Toon`] with the application's config, or the defaults outside the application.
 fn app_toon() -> Toon {
-    let config = Context::current().map(|_| laravel::config());
+    let config = Context::current().and_then(|_| laravel::config().get::<ToonConfig>().cloned());
 
-    Toon::new(
-        config
-            .as_deref()
-            .and_then(Config::get::<ToonConfig>)
-            .cloned()
-            .unwrap_or_default(),
-    )
+    Toon::new(config.unwrap_or_default())
 }
 
 /// Encodes a value with the application's config.
@@ -236,7 +213,7 @@ pub fn diff<T: Serialize + ?Sized>(value: &T) -> Result<Diff> {
     app_toon().diff(value)
 }
 
-/// Encodes only the given keys, with the application's config. See [`Toon::only`].
+/// Encodes only the given keys, with the application's config.
 ///
 /// # Errors
 ///
@@ -268,7 +245,7 @@ impl<T: Serialize + ?Sized> ToToon for T {
     }
 }
 
-/// A handler response whose body is the value encoded as TOON, with the application's config.
+/// A response whose body is the value encoded as TOON, with the application's config.
 ///
 /// ```
 /// use laravel_toon::ToonResponse;
