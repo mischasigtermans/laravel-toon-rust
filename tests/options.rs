@@ -29,6 +29,39 @@ fn omitted_values_leave_objects_but_keep_their_table_cells() {
         ),
         "name: Alice\nrows[2]{id,name}:\n  1,null\n  2,\"\"",
     );
+
+    let value = json!({ "x": "", "y": false, "z": null });
+    let only = |omit| {
+        encode(
+            ToonConfig {
+                omit: vec![omit],
+                ..ToonConfig::default()
+            },
+            value.clone(),
+        )
+    };
+    assert_eq!(only(Omit::Empty), "y: false\nz: null");
+    assert_eq!(only(Omit::False), "x: \"\"\nz: null");
+}
+
+#[test]
+fn tables_start_at_the_configured_row_count() {
+    let value = json!({ "r": [{ "a": 1 }, { "a": 2 }] });
+
+    assert_eq!(
+        encode(ToonConfig::default(), value.clone()),
+        "r[2]{a}:\n  1\n  2"
+    );
+    assert_eq!(
+        encode(
+            ToonConfig {
+                min_rows_for_table: 3,
+                ..ToonConfig::default()
+            },
+            value
+        ),
+        "r[2]:\n  - a: 1\n  - a: 2",
+    );
 }
 
 #[test]
@@ -48,6 +81,24 @@ fn keys_are_dropped_and_aliased_at_every_depth() {
             })
         ),
         "user:\n  desc: Dev\nrows[1]{id,desc}:\n  1,a",
+    );
+}
+
+#[test]
+fn an_alias_never_overwrites_a_key_the_object_has() {
+    let config = ToonConfig {
+        key_aliases: HashMap::from([("long".into(), "a".into()), ("longer".into(), "a".into())]),
+        ..ToonConfig::default()
+    };
+    let toon = encode(
+        config,
+        json!({ "a": 1, "long": 2, "inner": { "long": 3, "longer": 4 } }),
+    );
+
+    assert_eq!(toon, "a: 1\nlong: 2\ninner:\n  a: 3\n  longer: 4");
+    assert_eq!(
+        laravel_toon::decode(&toon).unwrap(),
+        json!({ "a": 1, "long": 2, "inner": { "a": 3, "longer": 4 } }),
     );
 }
 

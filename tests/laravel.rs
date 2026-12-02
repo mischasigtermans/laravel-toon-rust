@@ -48,6 +48,7 @@ fn app() -> Application {
             routing.web(|route| {
                 route.get("/products", index);
                 route.get("/product", show);
+                route.get("/broken", broken);
             });
         })
         .create()
@@ -55,6 +56,10 @@ fn app() -> Application {
 
 async fn index() -> ToonResponse<Vec<Product>> {
     ToonResponse(products())
+}
+
+async fn broken() -> ToonResponse<std::collections::BTreeMap<(i32, i32), i32>> {
+    ToonResponse([((1, 2), 3)].into())
 }
 
 async fn show() -> String {
@@ -74,6 +79,9 @@ async fn responses_encode_with_the_application_config() {
     // The handler's `to_toon` reads the same config: `discount` is an omitted key.
     let response = app.get("/product").await;
     assert_eq!(response.text(), "id: 1\nname: Lamp");
+
+    // A value TOON can't hold, such as a map with tuple keys, is a server error.
+    app.get("/broken").await.assert_status(500);
 }
 
 #[test]

@@ -190,7 +190,7 @@ Application::configure()
 | `strict` | `true` | Decoding errors on length and width mismatches, malformed headers, duplicate keys and indentation errors. |
 | `omit` | `[]` | Leave `Null` values, `Empty` strings, `False`, or `All` three out of objects. Table cells keep them, so columns stay aligned. |
 | `omit_keys` | `[]` | Keys to leave out at every depth. |
-| `key_aliases` | `{}` | Shorter names for keys, in objects and table headers. |
+| `key_aliases` | `{}` | Shorter names for keys, in objects and table headers. An alias the object already has as a key is skipped. |
 | `date_format` | `None` | A [strftime](https://docs.rs/jiff/latest/jiff/fmt/strtime/index.html) format, such as `"%Y-%m-%d"`, for strings that start with an ISO 8601 date. |
 | `truncate_strings` | `None` | The most characters a string keeps, followed by `...`. |
 | `number_precision` | `None` | The most decimal places a float keeps, rounded half away from zero. |

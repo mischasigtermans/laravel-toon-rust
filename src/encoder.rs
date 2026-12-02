@@ -54,19 +54,33 @@ impl<'a> Encoder<'a> {
         lines.join("\n")
     }
 
-    /// Drops the omitted keys at every depth.
+    /// Drops the omitted keys and renames the aliased ones at every depth. An alias the object
+    /// already has, or has taken, is skipped, so the output never holds the same key twice.
     fn normalize(&self, value: &Value) -> Value {
         match value {
             Value::Array(items) => {
                 Value::Array(items.iter().map(|item| self.normalize(item)).collect())
             }
-            Value::Object(object) => Value::Object(
-                object
+            Value::Object(object) => {
+                let mut normalized = Map::new();
+
+                for (key, value) in object
                     .iter()
                     .filter(|(key, _)| !self.omit_keys.contains(key.as_str()))
-                    .map(|(key, value)| (key.clone(), self.normalize(value)))
-                    .collect(),
-            ),
+                {
+                    let key = match self.config.key_aliases.get(key) {
+                        Some(alias)
+                            if !object.contains_key(alias) && !normalized.contains_key(alias) =>
+                        {
+                            alias
+                        }
+                        _ => key,
+                    };
+                    normalized.insert(key.clone(), self.normalize(value));
+                }
+
+                Value::Object(normalized)
+            }
             primitive => primitive.clone(),
         }
     }
@@ -81,7 +95,7 @@ impl<'a> Encoder<'a> {
 
     fn field_lines(&self, key: &str, value: &Value, depth: usize) -> Vec<String> {
         let indent = self.indent(depth);
-        let key = self.encode_key(key);
+        let key = encode_key(key);
 
         match value {
             Value::Object(object) if object.is_empty() => vec![format!("{indent}{key}:")],
@@ -192,7 +206,7 @@ impl<'a> Encoder<'a> {
         for (name, value) in object {
             lines.push(format!(
                 "{row_indent}{}: {}",
-                self.encode_key(name),
+                encode_key(name),
                 self.join_cells(leaf_values(value, shape).into_iter()),
             ));
         }
@@ -214,9 +228,9 @@ impl<'a> Encoder<'a> {
             .iter()
             .map(|(name, group)| match group {
                 Some(group) => {
-                    format!("{}{{{}}}", self.encode_key(name), self.encode_fields(group))
+                    format!("{}{{{}}}", encode_key(name), self.encode_fields(group))
                 }
-                None => self.encode_key(name),
+                None => encode_key(name),
             })
             .collect::<Vec<_>>()
             .join(&self.delimiter.to_string())
@@ -360,17 +374,6 @@ impl<'a> Encoder<'a> {
                 || char < ' '
                 || char == self.delimiter
         })
-    }
-
-    fn encode_key(&self, key: &str) -> String {
-        let key = self.config.key_aliases.get(key).map_or(key, String::as_str);
-        let mut chars = key.chars();
-        let bare = chars
-            .next()
-            .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
-            && chars.all(|char| char.is_ascii_alphanumeric() || char == '_' || char == '.');
-
-        if bare { key.to_string() } else { quote(key) }
     }
 
     fn should_omit(&self, value: &Value) -> bool {
@@ -532,6 +535,16 @@ fn looks_like_iso_date(string: &str) -> bool {
         && [0, 1, 2, 3, 5, 6, 8, 9]
             .iter()
             .all(|&i| bytes[i].is_ascii_digit())
+}
+
+fn encode_key(key: &str) -> String {
+    let mut chars = key.chars();
+    let bare = chars
+        .next()
+        .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
+        && chars.all(|char| char.is_ascii_alphanumeric() || char == '_' || char == '.');
+
+    if bare { key.to_string() } else { quote(key) }
 }
 
 pub(crate) fn quote(string: &str) -> String {
