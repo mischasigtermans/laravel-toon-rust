@@ -1,6 +1,6 @@
 [package]
 name = "laravel-toon-rust"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
 rust-version = "1.99"
 description = "TOON (Token-Oriented Object Notation) for Laravel for Rust: encode and decode TOON v4.1, ~50% fewer tokens than JSON"

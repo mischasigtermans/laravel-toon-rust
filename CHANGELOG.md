@@ -2,6 +2,11 @@
 
 All notable changes to this project are documented in this file.
 
+## [0.1.2] - 2026-12-02
+
+**Fixed**
+- A key alias no longer replaces a key the object already has, which gave output the decoder refused.
+
 ## [0.1.1] - 2026-12-01
 
 **Changed**
