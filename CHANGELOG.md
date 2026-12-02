@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## [0.2.0] - 2026-12-02
 
 **Changed**
 - Whole numbers written with a fraction or exponent, such as `1.5e3` or `9007199254740993.0`, decode exactly to an integer when they fit `i64` or `u64`.
