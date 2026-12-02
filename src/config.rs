@@ -20,7 +20,8 @@ pub struct ToonConfig {
     /// non-conforming output.
     pub min_rows_for_table: usize,
 
-    /// Spaces per indentation level. The spec default is 2.
+    /// Spaces per indentation level. The spec default is 2. Encoding and decoding error with
+    /// [`Error::InvalidConfig`](crate::Error::InvalidConfig) when it's 0.
     pub indent: usize,
 
     /// The delimiter between values in inline arrays and table rows.
@@ -64,6 +65,17 @@ impl Default for ToonConfig {
             truncate_strings: None,
             number_precision: None,
         }
+    }
+}
+
+impl ToonConfig {
+    /// Errors on options the encoder and decoder can't work with.
+    pub(crate) fn validate(&self) -> Result<(), crate::Error> {
+        if self.indent == 0 {
+            return Err(crate::Error::InvalidConfig("indent must be at least 1"));
+        }
+
+        Ok(())
     }
 }
 

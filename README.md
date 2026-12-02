@@ -3,7 +3,7 @@
 [![crates.io](https://img.shields.io/crates/v/laravel-toon-rust.svg?style=flat-square)](https://crates.io/crates/laravel-toon-rust)
 [![docs.rs](https://img.shields.io/docsrs/laravel-toon-rust?style=flat-square)](https://docs.rs/laravel-toon-rust)
 
-[TOON](https://toonformat.dev/) for [Laravel for Rust](https://laravel.com/rust), with full [TOON v4.1 specification](https://github.com/toon-format/spec/blob/main/SPEC.md) compliance. It passes all 538 fixtures of the official spec test suite.
+[TOON](https://toonformat.dev/) for [Laravel for Rust](https://laravel.com/rust), with full [TOON v4.1 specification](https://github.com/toon-format/spec/blob/v4.1.3/SPEC.md) compliance. It passes all 590 fixtures of the official spec test suite.
 
 TOON (Token-Oriented Object Notation) is a compact, YAML-like format for sending data to LLMs. It encodes the JSON data model in about half the tokens.
 
@@ -185,7 +185,7 @@ Application::configure()
 | Option | Default | What it does |
 |---|---|---|
 | `min_rows_for_table` | `1` | Arrays with fewer rows use list form. Above 1 the output no longer conforms to the spec. |
-| `indent` | `2` | Spaces per indentation level. |
+| `indent` | `2` | Spaces per indentation level. Must be at least 1. |
 | `delimiter` | `Comma` | `Comma`, `Tab` or `Pipe` between values. Tab and pipe save quoting when values hold commas. |
 | `strict` | `true` | Decoding errors on length and width mismatches, malformed headers, duplicate keys and indentation errors. |
 | `omit` | `[]` | Leave `Null` values, `Empty` strings, `False`, or `All` three out of objects. Table cells keep them, so columns stay aligned. |
@@ -245,13 +245,13 @@ assert_eq!(laravel_toon::only(&users, &["id", "name"])?, "[2]{id,name}:\n  1,Ali
 
 Targets `toon-spec: 4.1`.
 
-CI runs all 538 fixtures of the official [TOON spec test suite](https://github.com/toon-format/spec/tree/main/tests) from the `v4.1.1` release tag: 179 encode and 359 decode. They're vendored in `tests/fixtures` (MIT), and CI checks them against the tag on every run.
+CI runs all 590 fixtures of the official [TOON spec test suite](https://github.com/toon-format/spec/tree/v4.1.3/tests) from the `v4.1.3` release tag: 185 encode and 405 decode. They're vendored in `tests/fixtures` (MIT), and CI checks them against the tag on every run.
 
 Host-type mapping:
 
 - Anything that implements `Serialize` encodes through its `serde_json` form, so dates encode as whatever string their `Serialize` writes.
-- Objects decode to `serde_json::Map` with key order preserved, integers to `i64`, `u64` above `i64::MAX`, and `f64` beyond that.
-- A number beyond `f64`'s range, such as `1e400`, decodes to `null`.
+- Objects decode to `serde_json::Map` with key order preserved, integers to `i64`, `u64` above `i64::MAX`, and `f64` beyond that. A whole number written with a fraction or exponent, such as `9007199254740993.0` or `1.5e3`, decodes exactly to `i64` or `u64` when it fits.
+- A number beyond `f64`'s range, such as `1e400`, decodes to its token as a string, `"1e400"`, in strict and non-strict mode.
 - In non-strict mode, each leading tab counts as one indentation level.
 
 ## Testing

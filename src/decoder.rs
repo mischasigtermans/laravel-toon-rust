@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use serde_json::{Map, Number, Value};
 
 use crate::MAX_DEPTH;
@@ -39,7 +41,7 @@ pub(crate) struct Decoder<'s> {
 impl<'s> Decoder<'s> {
     pub(crate) fn decode(config: &ToonConfig, toon: &'s str) -> Result<Value> {
         let mut decoder = Self {
-            indent: config.indent.max(1),
+            indent: config.indent,
             strict: config.strict,
             lines: Vec::new(),
             pos: 0,
@@ -124,7 +126,7 @@ impl<'s> Decoder<'s> {
         if first.depth == 0 {
             let content = first.content;
 
-            if let Some(header) = self.parse_header(content)?
+            if let Some(header) = self.parse_header(content, 0)?
                 && header.key.is_none()
             {
                 self.pos += 1;
@@ -160,7 +162,7 @@ impl<'s> Decoder<'s> {
         self.skip_blank();
 
         match self.lines.get(self.pos) {
-            Some(Some(line)) if self.strict => Err(Error::TrailingContent(line.number)),
+            Some(Some(line)) => Err(Error::TrailingContent(line.number)),
             _ => Ok(()),
         }
     }
@@ -178,7 +180,7 @@ impl<'s> Decoder<'s> {
 
     /// Parses one key-value or header line whose nested content opens at `content_depth`.
     fn field(&mut self, content: &'s str, content_depth: usize) -> Result<(String, Value)> {
-        if let Some(header) = self.parse_header(content)? {
+        if let Some(header) = self.parse_header(content, content_depth - 1)? {
             match header.key {
                 Some(ref key) => {
                     let key = key.clone();
@@ -331,7 +333,7 @@ impl<'s> Decoder<'s> {
             _ => {}
         }
 
-        let header = self.parse_header(content)?;
+        let header = self.parse_header(content, depth + 1)?;
 
         if let Some(header) = &header
             && header.key.is_none()
@@ -375,9 +377,9 @@ impl<'s> Decoder<'s> {
         materialize_group(fields, cells, &mut 0)
     }
 
-    /// Parses an array or keyed header. Returns `None` when the line isn't a header, and errors in
-    /// strict mode when it's a malformed one.
-    fn parse_header(&self, content: &str) -> Result<Option<Header>> {
+    /// Parses an array or keyed header on a line `level` levels deep. Returns `None` when the line
+    /// isn't a header, and errors in strict mode when it's a malformed one.
+    fn parse_header(&self, content: &str, level: usize) -> Result<Option<Header>> {
         let bytes = content.as_bytes();
         let (key, bracket) = if bytes[0] == b'"' {
             let Some(end) = closing_quote(content, 0) else {
@@ -422,7 +424,7 @@ impl<'s> Decoder<'s> {
         let mut fields = None;
 
         if bytes.get(pos) == Some(&b'{') {
-            fields = self.parse_field_group(content, &mut pos, delimiter, 1)?;
+            fields = self.parse_field_group(content, &mut pos, delimiter, level + 1)?;
 
             if fields.is_none() {
                 return self.malformed_header();
@@ -460,7 +462,8 @@ impl<'s> Decoder<'s> {
         }
     }
 
-    /// Parses `{a,b{c,d}}` starting at `pos`, leaving `pos` just past the closing brace.
+    /// Parses `{a,b{c,d}}` starting at `pos`, leaving `pos` just past the closing brace. `level`
+    /// counts the nesting above this group, so lines and groups share one depth budget.
     fn parse_field_group(
         &self,
         content: &str,
@@ -473,24 +476,34 @@ impl<'s> Decoder<'s> {
         }
 
         let bytes = content.as_bytes();
+        let skip_spaces = |pos: &mut usize| {
+            while bytes.get(*pos) == Some(&b' ') {
+                *pos += 1;
+            }
+        };
         let mut fields: Vec<Field> = Vec::new();
+        let mut names = HashSet::new();
         *pos += 1;
 
         loop {
+            skip_spaces(pos);
             let start = *pos;
             let name = if bytes.get(*pos) == Some(&b'"') {
                 let end = closing_quote(content, *pos).ok_or(Error::UnterminatedString)?;
                 let name = unescape(&content[*pos + 1..end])?;
                 *pos = end + 1;
+                skip_spaces(pos);
                 name
             } else {
-                while *pos < bytes.len() && ![b'{', b'}', delimiter].contains(&bytes[*pos]) {
+                // Any other token is a literal name (spec §7.4), such as `2key` or `x:y`.
+                while *pos < bytes.len() && ![b'{', b'}', b'"', delimiter].contains(&bytes[*pos]) {
                     *pos += 1;
                 }
 
-                let name = content[start..*pos].trim_matches(' ');
+                let name = content[start..*pos].trim_end_matches(' ');
 
-                if name.is_empty() || name.contains([',', '\t', '|', ':', '[', ']']) {
+                // A delimiter other than the active one is a header error (spec §6).
+                if name.is_empty() || name.contains([',', '\t', '|']) {
                     return Ok(None);
                 }
 
@@ -505,9 +518,11 @@ impl<'s> Decoder<'s> {
                 if children.is_none() {
                     return Ok(None);
                 }
+
+                skip_spaces(pos);
             }
 
-            if self.strict && fields.iter().any(|Field(existing, _)| *existing == name) {
+            if self.strict && !names.insert(name.clone()) {
                 return Err(Error::DuplicateKey(name));
             }
 
@@ -769,19 +784,68 @@ fn is_number(token: &str) -> bool {
         && exponent.is_none_or(digits)
 }
 
+/// Converts a token that passed [`is_number`]. A whole number that fits becomes an `i64` or
+/// `u64`, worked out on the digits so `9007199254740993.0` stays exact. Anything else becomes an
+/// `f64`, and a number beyond `f64`'s range keeps its token as a string.
 fn to_number(token: &str) -> Value {
-    if let Ok(int) = token.parse::<i64>() {
-        return Value::Number(int.into());
-    }
-
-    if let Ok(int) = token.parse::<u64>() {
-        return Value::Number(int.into());
+    if let Some(int) = integer(token) {
+        return int;
     }
 
     match token.parse::<f64>() {
         Ok(0.0) => Value::Number(0.into()),
-        Ok(float) => Number::from_f64(float).map_or(Value::Null, Value::Number),
+        Ok(float) => {
+            Number::from_f64(float).map_or_else(|| Value::String(token.into()), Value::Number)
+        }
         Err(_) => Value::String(token.to_string()),
+    }
+}
+
+/// The integer a number token stands for, when it's a whole number within `i64` or `u64`.
+fn integer(token: &str) -> Option<Value> {
+    let (negative, token) = match token.strip_prefix('-') {
+        Some(token) => (true, token),
+        None => (false, token),
+    };
+    let (number, exponent) = match token.split_once(['e', 'E']) {
+        Some((number, exponent)) => (number, exponent.parse::<i64>().ok()?),
+        None => (token, 0),
+    };
+    let (int, fraction) = number.split_once('.').unwrap_or((number, ""));
+    let digits = format!("{int}{fraction}");
+    let digits = digits.trim_start_matches('0');
+
+    if digits.is_empty() {
+        return Some(Value::Number(0.into()));
+    }
+
+    // The value is `digits` times ten to the `shift`.
+    let shift = exponent.checked_sub(i64::try_from(fraction.len()).ok()?)?;
+    let digits = if shift < 0 {
+        let cut = digits
+            .len()
+            .checked_sub(usize::try_from(shift.unsigned_abs()).ok()?)?;
+
+        if cut == 0 || digits[cut..].bytes().any(|byte| byte != b'0') {
+            return None;
+        }
+
+        digits[..cut].to_string()
+    } else {
+        let zeros = usize::try_from(shift).ok()?;
+
+        // u64::MAX has 20 digits.
+        if digits.len() + zeros > 20 {
+            return None;
+        }
+
+        format!("{digits}{}", "0".repeat(zeros))
+    };
+
+    if negative {
+        format!("-{digits}").parse::<i64>().ok().map(Value::from)
+    } else {
+        digits.parse::<u64>().ok().map(Value::from)
     }
 }
 

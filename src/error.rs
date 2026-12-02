@@ -77,6 +77,11 @@ pub enum Error {
     #[error("Unexpected characters after closing quote")]
     ContentAfterQuote,
 
+    /// A [`ToonConfig`](crate::ToonConfig) option with a value it can't take, such as an indent
+    /// of 0.
+    #[error("Invalid config: {0}")]
+    InvalidConfig(&'static str),
+
     /// The value couldn't be serialized, or the decoded value doesn't fit the requested type.
     #[error(transparent)]
     Serde(#[from] serde_json::Error),

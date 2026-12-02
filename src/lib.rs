@@ -91,8 +91,11 @@ impl Toon {
     ///
     /// # Errors
     ///
-    /// Errors when the value can't be serialized to JSON, such as a map with non-string keys.
+    /// Errors when the value can't be serialized to JSON, such as a map with non-string keys, or
+    /// when the config is invalid.
     pub fn encode<T: Serialize + ?Sized>(&self, value: &T) -> Result<String> {
+        self.config.validate()?;
+
         Ok(encoder::Encoder::new(&self.config).encode(&serde_json::to_value(value)?))
     }
 
@@ -101,8 +104,10 @@ impl Toon {
     /// # Errors
     ///
     /// Errors when the document is malformed. In strict mode, it also errors on length and
-    /// width mismatches, duplicate keys and indentation errors.
+    /// width mismatches, duplicate keys and indentation errors. It also errors when the config is
+    /// invalid.
     pub fn decode(&self, toon: &str) -> Result<Value> {
+        self.config.validate()?;
         decoder::Decoder::decode(&self.config, toon)
     }
 

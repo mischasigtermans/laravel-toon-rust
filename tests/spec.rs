@@ -1,4 +1,4 @@
-//! Runs every fixture of the official TOON spec test suite (toon-format/spec 4.1.1, MIT),
+//! Runs every fixture of the official TOON spec test suite (toon-format/spec 4.1.3, MIT),
 //! vendored in `tests/fixtures`.
 
 // The outcome table lists every case, with one arm per case.
@@ -8,7 +8,7 @@ use std::fs;
 use std::path::Path;
 
 use laravel_toon::{Delimiter, Toon, ToonConfig};
-use serde_json::Value;
+use serde_json::{Number, Value};
 
 fn config(options: Option<&Value>) -> ToonConfig {
     let mut config = ToonConfig::default();
@@ -35,10 +35,11 @@ fn config(options: Option<&Value>) -> ToonConfig {
     config
 }
 
-/// JSON equality where numbers compare by value, so `1500` equals `1.5e3`.
+/// JSON equality where numbers compare by value, so `1500` equals `1.5e3`. Integers compare
+/// exactly, so `9007199254740993` doesn't equal `9007199254740992`.
 fn same(left: &Value, right: &Value) -> bool {
     match (left, right) {
-        (Value::Number(l), Value::Number(r)) => l.as_f64() == r.as_f64(),
+        (Value::Number(l), Value::Number(r)) => same_number(l, r),
         (Value::Array(l), Value::Array(r)) => {
             l.len() == r.len() && l.iter().zip(r).all(|(l, r)| same(l, r))
         }
@@ -50,6 +51,49 @@ fn same(left: &Value, right: &Value) -> bool {
         }
         _ => left == right,
     }
+}
+
+fn same_number(left: &Number, right: &Number) -> bool {
+    match (integer(left), integer(right)) {
+        (Some(l), Some(r)) => l == r,
+        (Some(int), None) => is_exactly(right, int),
+        (None, Some(int)) => is_exactly(left, int),
+        (None, None) => left.as_f64() == right.as_f64(),
+    }
+}
+
+/// Whether a float is exactly this integer, compared on its decimal digits.
+fn is_exactly(float: &Number, int: i128) -> bool {
+    let float = float.as_f64().unwrap();
+
+    float.fract() == 0.0 && format!("{float:.0}") == int.to_string()
+}
+
+fn integer(number: &Number) -> Option<i128> {
+    number
+        .as_i64()
+        .map(i128::from)
+        .or_else(|| number.as_u64().map(i128::from))
+}
+
+#[test]
+fn numbers_compare_exactly() {
+    let number = |json: &str| serde_json::from_str::<Number>(json).unwrap();
+
+    assert!(same_number(&number("1500"), &number("1.5e3")));
+    assert!(same_number(
+        &number("9007199254740993"),
+        &number("9007199254740993")
+    ));
+    assert!(!same_number(
+        &number("9007199254740993"),
+        &number("9007199254740992")
+    ));
+    assert!(!same_number(
+        &number("9007199254740993"),
+        &number("9007199254740992.0")
+    ));
+    assert!(!same_number(&number("1"), &number("1.5")));
 }
 
 #[test]
@@ -107,5 +151,5 @@ fn conforms_to_the_toon_spec() {
         failures.len(),
         failures.join("\n\n")
     );
-    assert_eq!(count, 538, "the vendored suite has 538 fixtures");
+    assert_eq!(count, 590, "the vendored suite has 590 fixtures");
 }

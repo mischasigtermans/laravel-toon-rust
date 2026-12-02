@@ -270,6 +270,11 @@ impl<'a> Encoder<'a> {
 
         if let Some(precision) = self.config.number_precision {
             value = round(value, precision);
+
+            // Rounding up past f64::MAX gives infinity.
+            if !value.is_finite() {
+                return "null".into();
+            }
         }
 
         if value == 0.0 {
@@ -363,7 +368,8 @@ impl<'a> Encoder<'a> {
         }
 
         if string != string.trim_matches([' ', '\t'])
-            || string.starts_with(['-', '#'])
+            // A decoder strips a leading U+FEFF from a document as a byte-order mark.
+            || string.starts_with(['-', '#', '\u{FEFF}'])
             || looks_numeric(string)
         {
             return true;

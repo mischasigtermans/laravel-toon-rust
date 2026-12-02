@@ -74,6 +74,26 @@ fn deep_indentation_errors_instead_of_overflowing_the_stack() {
 }
 
 #[test]
+fn field_groups_share_the_depth_budget_with_indentation() {
+    let half = laravel_toon::MAX_DEPTH / 2 + 1;
+    let objects: String = (0..half)
+        .map(|level| format!("{}k:\n", "  ".repeat(level)))
+        .collect();
+    let toon = format!(
+        "{objects}{}x[1]{{{}b{}}}:\n{}1",
+        "  ".repeat(half),
+        "a{".repeat(half),
+        "}".repeat(half),
+        "  ".repeat(half + 1),
+    );
+
+    assert!(matches!(
+        decode_on_small_stack(toon, ToonConfig::default()),
+        Err(Error::TooDeep(_))
+    ));
+}
+
+#[test]
 fn nesting_up_to_the_limit_decodes() {
     let depth = laravel_toon::MAX_DEPTH;
     let groups = format!(
