@@ -5,6 +5,8 @@
 
 [TOON](https://toonformat.dev/) for [Laravel for Rust](https://laravel.com/rust). TOON encodes JSON in about half the tokens, for data you send to an LLM. It passes all 590 fixtures of the [TOON v4.1 spec](https://github.com/toon-format/spec/blob/v4.1.3/SPEC.md) test suite, and writes the same TOON as [laravel-toon](https://github.com/mischasigtermans/laravel-toon) for PHP.
 
+Try it live on [mischa.sigtermans.me](https://mischa.sigtermans.me/project/laravel-toon-rust).
+
 ## Installation
 
 Requires Rust 1.99.
