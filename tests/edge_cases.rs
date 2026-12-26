@@ -139,4 +139,8 @@ fn a_quoted_span_inside_an_unquoted_field_name_stays_in_the_name() {
     let value = laravel_toon::decode("x[1]{a\"b\"}:\n  1").unwrap();
 
     assert_eq!(value, json!({ "x": [{ "a\"b\"": 1 }] }));
+
+    let value = laravel_toon::decode("x[1|]{a\"b,c|d\"|e}:\n  1|2").unwrap();
+
+    assert_eq!(value, json!({ "x": [{ "a\"b,c|d\"": 1, "e": 2 }] }));
 }

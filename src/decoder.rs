@@ -449,7 +449,8 @@ impl<'s> Decoder<'s> {
                 name
             } else {
                 // Any other token is a literal name, such as `2key`, `x:y` or `a"b"` (spec §7.4).
-                while *pos < bytes.len() && ![b'{', b'}', delimiter].contains(&bytes[*pos]) {
+                // Any delimiter ends it; one that isn't the active one is an error below (spec §6).
+                while *pos < bytes.len() && !b"{},\t|".contains(&bytes[*pos]) {
                     if bytes[*pos] == b'"' {
                         *pos = closing_quote(content, *pos).ok_or(Error::UnterminatedString)?;
                     }
@@ -458,8 +459,7 @@ impl<'s> Decoder<'s> {
 
                 let name = content[start..*pos].trim_end_matches(' ');
 
-                // A delimiter other than the active one is a header error (spec §6).
-                if name.is_empty() || name.contains([',', '\t', '|']) {
+                if name.is_empty() {
                     return Err(Error::MalformedHeader);
                 }
 
