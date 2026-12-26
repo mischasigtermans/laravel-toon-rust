@@ -1,4 +1,4 @@
-//! Runs every fixture of the official TOON spec test suite (toon-format/spec 4.1.3, MIT),
+//! Runs every fixture of the official TOON spec test suite (toon-format/spec 4.4.0, MIT),
 //! vendored in `tests/fixtures`.
 
 // The outcome table lists every case, with one arm per case.
@@ -152,5 +152,5 @@ fn conforms_to_the_toon_spec() {
         failures.len(),
         failures.join("\n\n")
     );
-    assert_eq!(count, 590, "the vendored suite has 590 fixtures");
+    assert_eq!(count, 564, "the vendored suite has 564 fixtures");
 }

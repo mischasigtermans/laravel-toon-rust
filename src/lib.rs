@@ -1,5 +1,6 @@
 //! [TOON](https://toonformat.dev/) for [Laravel for Rust](https://laravel.com/rust): a compact,
-//! line-oriented encoding of JSON that cuts the tokens a model reads by about half.
+//! line-oriented encoding of JSON. Lists of records take about a third fewer tokens than compact
+//! JSON.
 //!
 //! Encode anything that implements [`Serialize`], such as a model, a page of results or a
 //! `serde_json::Value`, and decode TOON back:

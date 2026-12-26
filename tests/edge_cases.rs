@@ -11,16 +11,18 @@ fn lenient() -> Toon {
 }
 
 #[test]
-fn a_string_starting_with_a_byte_order_mark_is_quoted() {
+fn a_root_string_starting_with_a_byte_order_mark_is_quoted() {
     let toon = Toon::default();
     let encoded = toon.encode("\u{FEFF}true").unwrap();
 
     assert_eq!(encoded, "\"\u{FEFF}true\"");
     assert_eq!(toon.decode(&encoded).unwrap(), json!("\u{FEFF}true"));
-    assert_eq!(
-        toon.encode(&json!({ "a": "\u{FEFF}x" })).unwrap(),
-        "a: \"\u{FEFF}x\""
-    );
+
+    let nested = json!({ "a": "\u{FEFF}x" });
+    let encoded = toon.encode(&nested).unwrap();
+
+    assert_eq!(encoded, "a: \u{FEFF}x");
+    assert_eq!(toon.decode(&encoded).unwrap(), nested);
 }
 
 #[test]

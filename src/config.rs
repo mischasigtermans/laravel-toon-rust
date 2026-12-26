@@ -24,7 +24,9 @@ pub struct ToonConfig {
     pub delimiter: Delimiter,
 
     /// Decoding errors on length and width mismatches, malformed headers, duplicate keys,
-    /// indentation errors and blank lines inside arrays.
+    /// indentation errors and blank lines inside arrays. Set to `false`, it accepts wrong lengths,
+    /// duplicate keys, uneven indentation and blank lines; malformed headers and row widths still
+    /// error.
     pub strict: bool,
 
     /// Values to leave out of objects. Table cells keep them.

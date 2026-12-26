@@ -72,7 +72,6 @@ impl<'s> Decoder<'s> {
         for (index, raw) in toon.split('\n').enumerate() {
             let raw = raw.strip_suffix('\r').unwrap_or(raw).trim_end_matches(' ');
             let content = raw.trim_start_matches(' ');
-            let spaces = raw.len() - content.len();
 
             if content.is_empty() {
                 self.lines.push(None);
@@ -83,8 +82,10 @@ impl<'s> Decoder<'s> {
                 continue;
             }
 
-            let stripped = content.trim_start_matches('\t');
-            let tabs = content.len() - stripped.len();
+            let stripped = content.trim_start_matches([' ', '\t']);
+            let indentation = &raw[..raw.len() - stripped.len()];
+            let tabs = indentation.matches('\t').count();
+            let spaces = indentation.len() - tabs;
 
             if tabs > 0 && self.strict {
                 return Err(Error::TabInIndentation);
@@ -102,7 +103,7 @@ impl<'s> Decoder<'s> {
                 });
             }
 
-            // Non-strict mode counts each leading tab as one indentation level.
+            // Non-strict mode counts each tab in the indentation as one level.
             let depth = spaces / self.indent + tabs;
 
             if depth >= MAX_DEPTH {
@@ -123,23 +124,25 @@ impl<'s> Decoder<'s> {
         let first = self.lines[self.pos].expect("blank lines are skipped");
         let content = first.content;
 
-        if first.depth == 0 {
-            if let Some(header) = self.parse_header(content, 0)?
-                && header.key.is_none()
-            {
-                self.pos += 1;
-                let value = self.header_body(&header, 1)?;
-                self.assert_no_trailing_content()?;
+        if first.depth > 0 {
+            return Err(Error::IndentationJump(first.number));
+        }
 
-                return Ok(value);
-            }
+        if let Some(header) = self.parse_header(content, 0)?
+            && header.key.is_none()
+        {
+            self.pos += 1;
+            let value = self.header_body(&header, 1)?;
+            self.assert_no_trailing_content()?;
 
-            if content == "[]" {
-                self.pos += 1;
-                self.assert_no_trailing_content()?;
+            return Ok(value);
+        }
 
-                return Ok(Value::Array(Vec::new()));
-            }
+        if content == "[]" {
+            self.pos += 1;
+            self.assert_no_trailing_content()?;
+
+            return Ok(Value::Array(Vec::new()));
         }
 
         if self.lines.iter().flatten().count() == 1 && find_unquoted(content, b':', 0).is_none() {
@@ -177,11 +180,9 @@ impl<'s> Decoder<'s> {
     /// Parses one key-value or header line whose nested content opens at `content_depth`.
     fn field(&mut self, content: &'s str, content_depth: usize) -> Result<(String, Value)> {
         if let Some(header) = self.parse_header(content, content_depth - 1)? {
-            match &header.key {
-                Some(key) => return Ok((key.clone(), self.header_body(&header, content_depth)?)),
-                None if self.strict => return Err(Error::MisplacedHeader),
-                None => {}
-            }
+            let key = header.key.clone().ok_or(Error::MisplacedHeader)?;
+
+            return Ok((key, self.header_body(&header, content_depth)?));
         }
 
         let colon =
@@ -198,39 +199,42 @@ impl<'s> Decoder<'s> {
         Ok((key, value))
     }
 
-    fn nested_object(&mut self, mut content_depth: usize) -> Result<Value> {
+    fn nested_object(&mut self, content_depth: usize) -> Result<Value> {
+        self.open_scope(content_depth)?;
+
         let mut object = Map::new();
-
-        let Some((depth, number)) = self.peek().map(|line| (line.depth, line.number)) else {
-            return Ok(Value::Object(object));
-        };
-
-        if depth < content_depth {
-            return Ok(Value::Object(object));
-        }
-
-        if depth > content_depth {
-            if self.strict {
-                return Err(Error::IndentationJump(number));
-            }
-
-            content_depth = depth;
-        }
-
         self.object_fields(&mut object, content_depth)?;
 
         Ok(Value::Object(object))
     }
 
+    /// Non-strict mode accepts a scope whose first line is indented too deep, and reads the whole
+    /// scope as if it stood at `depth`.
+    fn open_scope(&mut self, depth: usize) -> Result<()> {
+        let Some(first) = self.peek().filter(|line| line.depth > depth) else {
+            return Ok(());
+        };
+
+        if self.strict {
+            return Err(Error::IndentationJump(first.number));
+        }
+
+        for line in self.lines[self.pos..].iter_mut().flatten() {
+            if line.depth < depth {
+                break;
+            }
+
+            if line.depth < first.depth {
+                return Err(Error::IndentationJump(line.number));
+            }
+
+            line.depth -= first.depth - depth;
+        }
+
+        Ok(())
+    }
+
     fn header_body(&mut self, header: &Header, depth: usize) -> Result<Value> {
-        if header.keyed {
-            return self.keyed_body(header, depth);
-        }
-
-        if !header.fields.is_empty() {
-            return self.tabular_rows(header, depth);
-        }
-
         if !header.inline.is_empty() {
             let values = split_cells(&header.inline, header.delimiter)
                 .into_iter()
@@ -241,7 +245,15 @@ impl<'s> Decoder<'s> {
             return Ok(Value::Array(values));
         }
 
-        self.list_items(header, depth)
+        self.open_scope(depth)?;
+
+        if header.keyed {
+            self.keyed_body(header, depth)
+        } else if header.fields.is_empty() {
+            self.list_items(header, depth)
+        } else {
+            self.tabular_rows(header, depth)
+        }
     }
 
     fn tabular_rows(&mut self, header: &Header, depth: usize) -> Result<Value> {
@@ -260,7 +272,7 @@ impl<'s> Decoder<'s> {
 
             start.get_or_insert(self.pos);
             self.pos += 1;
-            rows.push(self.materialize(header, &row_cells(content, header))?);
+            rows.push(materialize(header, &row_cells(content, header))?);
         }
 
         self.record_span(start);
@@ -275,21 +287,15 @@ impl<'s> Decoder<'s> {
         let mut start = None;
 
         while let Some(content) = self.next_line_at(depth)? {
-            let Some(colon) = find_unquoted(content, b':', 0) else {
-                if self.strict {
-                    return Err(Error::MissingSyntax("colon in keyed entry row"));
-                }
-
-                self.pos += 1;
-                continue;
-            };
+            let colon = find_unquoted(content, b':', 0)
+                .ok_or(Error::MissingSyntax("colon in keyed entry row"))?;
 
             start.get_or_insert(self.pos);
             self.pos += 1;
             count += 1;
 
             let key = parse_key(&content[..colon])?;
-            let value = self.materialize(header, &row_cells(&content[colon + 1..], header))?;
+            let value = materialize(header, &row_cells(&content[colon + 1..], header))?;
             self.assign(&mut object, key, value)?;
         }
 
@@ -335,9 +341,7 @@ impl<'s> Decoder<'s> {
                 return self.header_body(header, depth + 1);
             }
 
-            if self.strict {
-                return Err(Error::MisplacedHeader);
-            }
+            return Err(Error::MisplacedHeader);
         }
 
         if header.is_none() && find_unquoted(content, b':', 0).is_none() {
@@ -353,81 +357,51 @@ impl<'s> Decoder<'s> {
         Ok(Value::Object(object))
     }
 
-    fn materialize(&self, header: &Header, cells: &[&str]) -> Result<Value> {
-        if self.strict && cells.len() != header.leaves {
-            return Err(Error::RowWidthMismatch {
-                expected: header.leaves,
-                actual: cells.len(),
-            });
-        }
-
-        materialize_group(&header.fields, cells, &mut 0)
-    }
-
     /// Parses a header on a line `level` levels deep, or returns `None` when the line isn't one.
     fn parse_header(&self, content: &str, level: usize) -> Result<Option<Header>> {
         let bytes = content.as_bytes();
-        let (key, bracket) = if bytes[0] == b'"' {
-            let Some(end) = closing_quote(content, 0) else {
-                return Ok(None);
-            };
-
-            if bytes.get(end + 1) != Some(&b'[') {
-                return Ok(None);
-            }
-
-            (Some(unescape(&content[1..end])?), end + 1)
-        } else {
-            let (Some(bracket), Some(colon)) = (
-                find_unquoted(content, b'[', 0),
-                find_unquoted(content, b':', 0),
-            ) else {
-                return Ok(None);
-            };
-
-            if colon < bracket {
-                return Ok(None);
-            }
-
-            let key = &content[..bracket];
-
-            if key != key.trim_end_matches([' ', '\t']) {
-                return self.malformed_header();
-            }
-
-            ((bracket > 0).then(|| key.to_string()), bracket)
+        let (Some(bracket), Some(colon)) = (
+            find_unquoted(content, b'[', 0),
+            find_unquoted(content, b':', 0),
+        ) else {
+            return Ok(None);
         };
 
-        let Some(close) = content[bracket..].find(']').map(|offset| bracket + offset) else {
-            return self.malformed_header();
-        };
+        if colon < bracket {
+            return Ok(None);
+        }
 
-        let Some((length, keyed, delimiter)) = parse_bracket(&content[bracket + 1..close]) else {
-            return self.malformed_header();
-        };
+        let key = &content[..bracket];
+
+        if key.ends_with([' ', '\t']) {
+            return Err(Error::MalformedHeader);
+        }
+
+        let key = (bracket > 0).then(|| parse_key(key)).transpose()?;
+        let close = content[bracket..]
+            .find(']')
+            .map(|offset| bracket + offset)
+            .ok_or(Error::MalformedHeader)?;
+        let (length, keyed, delimiter) =
+            parse_bracket(&content[bracket + 1..close]).ok_or(Error::MalformedHeader)?;
 
         let mut pos = close + 1;
-        let mut fields = None;
+        let mut fields = Vec::new();
 
         if bytes.get(pos) == Some(&b'{') {
             fields = self.parse_field_group(content, &mut pos, delimiter, level + 1)?;
-
-            if fields.is_none() {
-                return self.malformed_header();
-            }
         }
 
-        if bytes.get(pos) != Some(&b':') || (keyed && fields.is_none()) {
-            return self.malformed_header();
+        if bytes.get(pos) != Some(&b':') || (keyed && fields.is_empty()) {
+            return Err(Error::MalformedHeader);
         }
 
         let inline = content[pos + 1..].trim_matches(' ').to_string();
 
-        if fields.is_some() && !inline.is_empty() {
-            return self.malformed_header();
+        if !fields.is_empty() && !inline.is_empty() {
+            return Err(Error::MalformedHeader);
         }
 
-        let fields = fields.unwrap_or_default();
         let leaves = leaf_count(&fields);
 
         Ok(Some(Header {
@@ -441,14 +415,6 @@ impl<'s> Decoder<'s> {
         }))
     }
 
-    fn malformed_header(&self) -> Result<Option<Header>> {
-        if self.strict {
-            Err(Error::MalformedHeader)
-        } else {
-            Ok(None)
-        }
-    }
-
     /// Parses `{a,b{c,d}}` at `pos`, leaving `pos` past the closing brace. `level` counts the
     /// nesting above it, so lines and groups share one depth budget.
     fn parse_field_group(
@@ -457,7 +423,7 @@ impl<'s> Decoder<'s> {
         pos: &mut usize,
         delimiter: u8,
         level: usize,
-    ) -> Result<Option<Vec<Field>>> {
+    ) -> Result<Vec<Field>> {
         if level > MAX_DEPTH {
             return Err(Error::TooDeep(MAX_DEPTH));
         }
@@ -494,7 +460,7 @@ impl<'s> Decoder<'s> {
 
                 // A delimiter other than the active one is a header error (spec §6).
                 if name.is_empty() || name.contains([',', '\t', '|']) {
-                    return Ok(None);
+                    return Err(Error::MalformedHeader);
                 }
 
                 name.to_string()
@@ -503,12 +469,12 @@ impl<'s> Decoder<'s> {
             let mut children = None;
 
             if bytes.get(*pos) == Some(&b'{') {
-                children = self.parse_field_group(content, pos, delimiter, level + 1)?;
-
-                if children.is_none() {
-                    return Ok(None);
+                // A nested group follows its field name directly (spec §6).
+                if bytes[*pos - 1] == b' ' {
+                    return Err(Error::MalformedHeader);
                 }
 
+                children = Some(self.parse_field_group(content, pos, delimiter, level + 1)?);
                 skip_spaces(pos);
             }
 
@@ -521,10 +487,10 @@ impl<'s> Decoder<'s> {
             match bytes.get(*pos) {
                 Some(b'}') => {
                     *pos += 1;
-                    return Ok(Some(fields));
+                    return Ok(fields);
                 }
                 Some(&char) if char == delimiter => *pos += 1,
-                _ => return Ok(None),
+                _ => return Err(Error::MalformedHeader),
             }
         }
     }
@@ -549,26 +515,11 @@ impl<'s> Decoder<'s> {
 
     /// The next line at exactly `depth`, or `None` once the scope ends.
     fn next_line_at(&mut self, depth: usize) -> Result<Option<&'s str>> {
-        while let Some(line) = self.peek() {
-            if line.depth < depth {
-                return Ok(None);
-            }
-
-            if line.depth == depth {
-                return Ok(Some(line.content));
-            }
-
-            let scalar =
-                !is_list_item(line.content) && find_unquoted(line.content, b':', 0).is_none();
-
-            if self.strict || scalar {
-                return Err(Error::IndentationJump(line.number));
-            }
-
-            self.pos += 1;
+        match self.peek() {
+            Some(line) if line.depth > depth => Err(Error::IndentationJump(line.number)),
+            Some(line) if line.depth == depth => Ok(Some(line.content)),
+            _ => Ok(None),
         }
-
-        Ok(None)
     }
 
     fn record_span(&mut self, start: Option<usize>) {
@@ -597,6 +548,17 @@ impl<'s> Decoder<'s> {
     }
 }
 
+fn materialize(header: &Header, cells: &[&str]) -> Result<Value> {
+    if cells.len() != header.leaves {
+        return Err(Error::RowWidthMismatch {
+            expected: header.leaves,
+            actual: cells.len(),
+        });
+    }
+
+    materialize_group(&header.fields, cells, &mut 0)
+}
+
 fn materialize_group(fields: &[Field], cells: &[&str], index: &mut usize) -> Result<Value> {
     let mut object = Map::new();
 
@@ -606,10 +568,7 @@ fn materialize_group(fields: &[Field], cells: &[&str], index: &mut usize) -> Res
             continue;
         }
 
-        if let Some(cell) = cells.get(*index) {
-            object.insert(name.clone(), parse_primitive(cell)?);
-        }
-
+        object.insert(name.clone(), parse_primitive(cells[*index])?);
         *index += 1;
     }
 
@@ -648,7 +607,8 @@ fn parse_bracket(inside: &str) -> Option<(usize, bool, u8)> {
         _ => return None,
     };
 
-    Some((digits.parse().ok()?, keyed, delimiter))
+    // Digits only fail to parse when they overflow, and no array is that long.
+    Some((digits.parse().unwrap_or(usize::MAX), keyed, delimiter))
 }
 
 fn row_cells<'c>(content: &'c str, header: &Header) -> Vec<&'c str> {

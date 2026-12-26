@@ -35,7 +35,16 @@ impl<'a> Encoder<'a> {
                 Some(shape) => self.keyed_lines("", object, &shape, 0),
                 None => self.object_lines(object, 0),
             },
-            primitive => return self.encode_primitive(primitive),
+            primitive => {
+                let toon = self.encode_primitive(primitive);
+
+                // Unquoted, a decoder reads a leading U+FEFF as a byte-order mark and drops it.
+                return if toon.starts_with('\u{FEFF}') {
+                    quote(&toon)
+                } else {
+                    toon
+                };
+            }
         };
 
         lines.join("\n")
@@ -263,11 +272,6 @@ impl<'a> Encoder<'a> {
         }
 
         let abs = value.abs();
-
-        if value.fract() == 0.0 && abs < 1e21 {
-            return format!("{value:.0}");
-        }
-
         let (digits, point) = shortest_digits(abs);
         let digits = digits.as_str();
         let sign = if value < 0.0 { "-" } else { "" };
@@ -347,8 +351,7 @@ impl<'a> Encoder<'a> {
         }
 
         if string != string.trim_matches([' ', '\t'])
-            // A decoder strips a leading U+FEFF from a document as a byte-order mark.
-            || string.starts_with(['-', '#', '\u{FEFF}'])
+            || string.starts_with(['-', '#'])
             || looks_numeric(string)
         {
             return true;

@@ -4,6 +4,12 @@
 
 **Changed**
 - Requires laravel-rust 0.5.
+- Passes the `v4.4.0` spec test suite: 564 fixtures.
+- Non-strict decoding recovers only from what the spec names: wrong lengths, duplicate keys, uneven or tab indentation, blank lines, and a nested block that is indented too deep. It now errors on malformed headers, wrong row widths and lines nested under a plain value. It used to skip or guess those.
+- A space between a field name and its nested group errors.
+- Large floats encode with their shortest digits: `123456789012345680000`, not `123456789012345683968`.
+- A string that starts with U+FEFF is quoted only as the root value, where a decoder would drop that character.
+- The README and the crate description compare token use with compact JSON. They used to say "about half the tokens", which holds for flat records against pretty-printed JSON.
 
 ## [0.3.0] - 2026-12-04
 
