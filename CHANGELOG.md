@@ -12,7 +12,7 @@
 - The README and the crate description compare token use with compact JSON. They used to say "about half the tokens", which holds for flat records against pretty-printed JSON.
 
 **Fixed**
-- An unquoted field name that holds a delimiter inside quotes, such as `x"a,b"`, decodes. It used to error as a malformed header.
+- An unquoted field name that holds a delimiter inside quotes, such as `x"a,b"`, decodes. It used to error.
 
 ## [0.3.0] - 2026-12-04
 

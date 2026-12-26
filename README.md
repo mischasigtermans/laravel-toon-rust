@@ -3,7 +3,7 @@
 [![crates.io](https://img.shields.io/crates/v/laravel-toon-rust.svg?style=flat-square)](https://crates.io/crates/laravel-toon-rust)
 [![docs.rs](https://img.shields.io/docsrs/laravel-toon-rust?style=flat-square)](https://docs.rs/laravel-toon-rust)
 
-[TOON](https://toonformat.dev/) for [Laravel for Rust](https://laravel.com/rust). TOON writes lists of records as tables, which take about a third fewer tokens than compact JSON when you send them to an LLM. [Nested data that doesn't fit a table](https://github.com/toon-format/toon/blob/main/benchmarks/results/token-efficiency.md) can take more. The crate passes all 564 fixtures of the [TOON v4.4 spec](https://github.com/toon-format/spec/blob/v4.4.0/SPEC.md) test suite, and writes the same TOON as [laravel-toon](https://github.com/mischasigtermans/laravel-toon) for PHP.
+[TOON](https://toonformat.dev/) for [Laravel for Rust](https://laravel.com/rust). TOON writes lists of records as tables, which take about a third fewer tokens than compact JSON when you send them to an LLM. [Nested data that doesn't fit a table](https://github.com/toon-format/toon/blob/main/benchmarks/results/token-efficiency.md) can take more. The crate passes all 564 fixtures of the [TOON v4.4 spec](https://github.com/toon-format/spec/blob/v4.4.0/SPEC.md) test suite, and writes the same TOON as [laravel-toon](https://github.com/mischasigtermans/laravel-toon) for PHP, apart from the differences under [Notes](#notes).
 
 Try it live on [mischa.sigtermans.me](https://mischa.sigtermans.me/project/laravel-toon-rust#demo).
 
@@ -137,6 +137,7 @@ Application::configure()
 
 - Whole numbers decode to `i64` or `u64` when they fit, other numbers to `f64`. A number beyond `f64`'s range, such as `1e400`, decodes to its token as a string.
 - Decoding errors past 256 levels of nesting (`MAX_DEPTH`), so a hostile request body can't exhaust the stack.
+- Two values encode differently in laravel-toon for PHP. An object whose keys count up from `0` stays an object here and becomes a list in PHP. An integer beyond `i64::MAX` keeps every digit here and is rounded to a float in PHP.
 - Non-strict mode accepts wrong lengths, duplicate keys (the last one wins), uneven or tab indentation, blank lines inside arrays, and a nested block that is indented too deep. Everything else still errors, such as a malformed header or a row with too few cells.
 
 ## License
