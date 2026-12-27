@@ -1,6 +1,6 @@
 [package]
 name = "laravel-toon-rust"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2024"
 rust-version = "1.99"
 description = "TOON (Token-Oriented Object Notation) for Laravel for Rust: encode and decode TOON v4.4, about a third fewer tokens than compact JSON for lists of records"
@@ -18,7 +18,7 @@ include = ["/src/", "/tests/", "/README.md", "/LICENSE", "/CHANGELOG.md"]
 name = "laravel_toon"
 
 [dependencies]
-laravel = { package = "laravel-rust", version = "0.5", default-features = false }
+laravel = { package = "laravel-rust", version = "0.7", default-features = false }
 jiff = "1"
 ryu = "1"
 serde = "1"
@@ -26,7 +26,7 @@ serde_json = { version = "1", features = ["preserve_order"] }
 thiserror = "2"
 
 [dev-dependencies]
-laravel = { package = "laravel-rust", version = "0.5", default-features = false, features = ["database-sqlite"] }
+laravel = { package = "laravel-rust", version = "0.7", default-features = false, features = ["database-sqlite"] }
 serde = { version = "1", features = ["derive"] }
 # Without it, serde_json reads some of the fixtures' floats one bit off.
 serde_json = { version = "1", features = ["float_roundtrip"] }

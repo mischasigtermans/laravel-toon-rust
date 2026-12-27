@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.5.0] - 2026-12-27
+
+**Changed**
+- Requires laravel-rust 0.7.
+
 ## [0.4.0] - 2026-12-26
 
 **Changed**
